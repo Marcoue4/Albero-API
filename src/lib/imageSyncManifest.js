@@ -12,7 +12,18 @@ const EMPTY_MANIFEST = Object.freeze({
 let manifestCache = {
   loadedAt: 0,
   manifest: EMPTY_MANIFEST,
+  path: null,
+  signature: null,
 };
+
+function getManifestFileSignature(manifestPath) {
+  try {
+    const stats = fs.statSync(manifestPath);
+    return `${stats.mtimeMs}:${stats.size}`;
+  } catch {
+    return null;
+  }
+}
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
@@ -98,9 +109,28 @@ function loadCachedImageSyncManifest(options = {}) {
     return manifestCache.manifest;
   }
 
+  const manifestPath = path.resolve(
+    options.manifestPath || config.imageSync.manifestPath
+  );
+  const signature = getManifestFileSignature(manifestPath);
+
+  // The manifest is only rewritten by the hourly image sync. When the file on
+  // disk has not changed, keep the parsed copy instead of re-reading it.
+  if (
+    !force &&
+    signature &&
+    manifestCache.path === manifestPath &&
+    manifestCache.signature === signature
+  ) {
+    manifestCache.loadedAt = now;
+    return manifestCache.manifest;
+  }
+
   manifestCache = {
     loadedAt: now,
     manifest: readImageSyncManifest(options),
+    path: manifestPath,
+    signature,
   };
 
   return manifestCache.manifest;
@@ -123,6 +153,8 @@ function writeImageSyncManifest(manifest, options = {}) {
   manifestCache = {
     loadedAt: Date.now(),
     manifest: normalized,
+    path: manifestPath,
+    signature: getManifestFileSignature(manifestPath),
   };
 
   return normalized;

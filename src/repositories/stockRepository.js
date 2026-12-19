@@ -1,12 +1,7 @@
 const config = require("../config");
 const { createRequest, sql } = require("../db");
 const { buildStoreLocationPredicateSql } = require("../lib/storeLocationScope");
-
-let activeStockCache = {
-  expiresAt: 0,
-  stockByVariantId: null,
-  pending: null,
-};
+const { createRefreshingCache } = require("../lib/refreshingCache");
 
 let sqlStockCacheWarningShown = false;
 
@@ -170,30 +165,22 @@ async function loadActiveVariantTotals() {
   return loadLiveRfidStock();
 }
 
-async function getActiveVariantTotals() {
-  const now = Date.now();
+// Shared by every request: one reload at a time, and for a short window
+// after the TTL the previous stock map is served while the reload runs.
+const activeStockCache = createRefreshingCache({
+  ttlMs: config.stockCacheTtlMs,
+  staleWhileRevalidateMs: config.stockCacheStaleMs,
+  staleIfErrorMs: config.cacheStaleIfErrorMs,
+  load: loadActiveVariantTotals,
+  onRefreshError: (error) => {
+    console.error(
+      `Stock reload failed; serving the previous stock snapshot. ${error.message}`
+    );
+  },
+});
 
-  if (activeStockCache.stockByVariantId && now < activeStockCache.expiresAt) {
-    return activeStockCache.stockByVariantId;
-  }
-
-  if (!activeStockCache.pending) {
-    activeStockCache.pending = loadActiveVariantTotals()
-      .then((stockByVariantId) => {
-        activeStockCache = {
-          expiresAt: Date.now() + config.stockCacheTtlMs,
-          stockByVariantId,
-          pending: null,
-        };
-        return stockByVariantId;
-      })
-      .catch((error) => {
-        activeStockCache.pending = null;
-        throw error;
-      });
-  }
-
-  return activeStockCache.pending;
+function getActiveVariantTotals() {
+  return activeStockCache.get();
 }
 
 async function getVariantStockByIds(variantIds) {
@@ -203,34 +190,19 @@ async function getVariantStockByIds(variantIds) {
     return new Map();
   }
 
-  const now = Date.now();
-
-  if (activeStockCache.stockByVariantId && now < activeStockCache.expiresAt) {
-    return pickVariantStocks(activeStockCache.stockByVariantId, uniqueIds);
-  }
-
-  if (activeStockCache.pending) {
-    const stockByVariantId = await activeStockCache.pending;
-    return pickVariantStocks(stockByVariantId, uniqueIds);
-  }
-
   const stockByVariantId = await getActiveVariantTotals();
   return pickVariantStocks(stockByVariantId, uniqueIds);
 }
 
 function getStockRuntimeCacheStatus() {
-  const now = Date.now();
+  const status = activeStockCache.status();
 
   return {
-    hasMemoryCache: Boolean(activeStockCache.stockByVariantId),
-    isRefreshInFlight: Boolean(activeStockCache.pending),
-    expiresAt: activeStockCache.expiresAt
-      ? new Date(activeStockCache.expiresAt).toISOString()
-      : null,
-    ttlMs: config.stockCacheTtlMs,
-    remainingTtlMs: activeStockCache.expiresAt
-      ? Math.max(0, activeStockCache.expiresAt - now)
-      : 0,
+    hasMemoryCache: status.hasValue,
+    isRefreshInFlight: status.isRefreshInFlight,
+    expiresAt: status.expiresAt ? new Date(status.expiresAt).toISOString() : null,
+    ttlMs: status.ttlMs,
+    remainingTtlMs: status.remainingTtlMs,
   };
 }
 

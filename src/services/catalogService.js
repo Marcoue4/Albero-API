@@ -3,6 +3,7 @@ const { HttpError } = require("../errors/httpError");
 const { buildProductDetail, buildProductSummary, mapCatalogRowsToBaseCatalog } = require("../lib/catalogMapper");
 const { getActiveCatalogRows } = require("../repositories/catalogRepository");
 const { getActiveVariantTotals, getVariantStockByIds } = require("../repositories/stockRepository");
+const { createRefreshingCache } = require("../lib/refreshingCache");
 
 function normalizeFilterList(values) {
   return [...new Set((values || []).map((value) => String(value || "").trim()).filter(Boolean))];
@@ -161,25 +162,30 @@ function createCatalogService(options = {}) {
     options.getActiveVariantTotals || getActiveVariantTotals;
   const loadVariantStockByIds =
     options.getVariantStockByIds || getVariantStockByIds;
-  const cache = {
+  // One shared reload at a time; while it runs, requests keep getting the
+  // previous catalog instead of each starting their own SQL query.
+  const baseCatalogCache = createRefreshingCache({
+    ttlMs: config.catalogCacheTtlMs,
+    staleWhileRevalidateMs: config.catalogCacheStaleMs,
+    staleIfErrorMs: config.cacheStaleIfErrorMs,
+    load: async () => mapCatalogRowsToBaseCatalog(await loadCatalogRows()),
+    onRefreshError: (error) => {
+      console.error(
+        `Catalog reload failed; serving the previous catalog. ${error.message}`
+      );
+    },
+  });
+
+  // The product summaries only change when the catalog or the stock map is
+  // reloaded, so they are built once per pair instead of on every request.
+  let liveProductsMemo = {
     baseCatalog: null,
-    expiresAt: 0,
+    liveStock: null,
+    products: null,
   };
 
-  async function getBaseCatalog() {
-    const now = Date.now();
-
-    if (cache.baseCatalog && now < cache.expiresAt) {
-      return cache.baseCatalog;
-    }
-
-    const rows = await loadCatalogRows();
-    const baseCatalog = mapCatalogRowsToBaseCatalog(rows);
-
-    cache.baseCatalog = baseCatalog;
-    cache.expiresAt = now + config.catalogCacheTtlMs;
-
-    return baseCatalog;
+  function getBaseCatalog() {
+    return baseCatalogCache.get();
   }
 
   async function getLiveProducts() {
@@ -188,12 +194,24 @@ function createCatalogService(options = {}) {
       loadActiveVariantTotals(),
     ]);
 
-    return baseCatalog.products
+    if (
+      liveProductsMemo.products &&
+      liveProductsMemo.baseCatalog === baseCatalog &&
+      liveProductsMemo.liveStock === liveStock
+    ) {
+      return liveProductsMemo.products;
+    }
+
+    const products = baseCatalog.products
       .map((product) => ({
         base: product,
         summary: buildProductSummary(product, liveStock),
       }))
       .filter(isVisibleCatalogProduct);
+
+    liveProductsMemo = { baseCatalog, liveStock, products };
+
+    return products;
   }
 
   return {
@@ -295,8 +313,8 @@ function createCatalogService(options = {}) {
     },
 
     clearCache() {
-      cache.baseCatalog = null;
-      cache.expiresAt = 0;
+      baseCatalogCache.clear();
+      liveProductsMemo = { baseCatalog: null, liveStock: null, products: null };
     },
   };
 }

@@ -102,8 +102,12 @@ Important optional variables:
 
 - `PORT` / `HOST` — server bind address (default `0.0.0.0:5000`)
 - `CORS_ORIGIN` — CORS origin, default `*`
-- `ENABLE_DEV_INSPECTOR` — enables `/api/meta/*` routes (default `true`)
+- `ENABLE_DEV_INSPECTOR` — enables `/api/meta/*` routes (default `false`); when enabled they still require the runtime secret header
 - `CATALOG_CACHE_TTL_MS` — in-memory catalog cache TTL (default `60000`)
+- `CATALOG_CACHE_STALE_MS` / `STOCK_CACHE_STALE_MS` — how long after the TTL the previous copy is served while one background reload runs (defaults: the catalog TTL, and `60000`)
+- `CACHE_STALE_IF_ERROR_MS` — how long the last good catalog/stock copy keeps being served when a reload fails (default `900000`)
+- `DB_POOL_MAX` — SQL connection pool size (default `10`; the database is shared with the ERP, so raise it with care)
+- `KEEP_ALIVE_TIMEOUT_MS` — HTTP keep-alive timeout, must exceed the reverse proxy's idle timeout (default `65000`)
 - `DEFAULT_PAGE_SIZE` / `MAX_PAGE_SIZE` — pagination limits
 - `MAX_STOCK_LOOKUP_SKUS` — cap for `POST /api/stock/lookup` (default `100`)
 - `STOREFRONT_ALLOWED_STORE_NAMES` — comma-separated store names allowed to appear on the storefront; defaults to the current five Albero locations
@@ -199,7 +203,7 @@ The API reads that manifest at runtime (`src/lib/imageSyncManifest.js`) and retu
 ## Database notes
 
 - The application connects to a single SQL Server database via `mssql`.
-- Connection pool defaults: `max: 10`, `min: 0`, `idleTimeoutMillis: 30000`.
+- Connection pool defaults: `max: DB_POOL_MAX` (10), `min: 0`, `idleTimeoutMillis: 30000`.
 - The main catalog view/table is `dbo.Articoli_Su_Sito_Plus` filtered by `CANCELLATO = 0`, then scoped to `STOREFRONT_ALLOWED_STORE_NAMES` via matching rows in `dbo.BARCODE_ESISTENZA_RFID`.
 - Stock is derived from `dbo.BARCODE_ESISTENZA_RFID` and filtered to `STOREFRONT_ALLOWED_STORE_NAMES`.
 - Dev-inspector routes query `sys.tables`, `INFORMATION_SCHEMA.COLUMNS`, and arbitrary table previews with identifier quoting.
@@ -209,7 +213,8 @@ The API reads that manifest at runtime (`src/lib/imageSyncManifest.js`) and retu
 
 - `.env` and `data/` are gitignored. Never commit credentials or generated manifests.
 - Database credentials are loaded from environment variables and passed directly to `mssql`.
-- The `/api/meta/*` inspector routes can enumerate schemas, columns, and rows. Keep `ENABLE_DEV_INSPECTOR=false` in production or behind authentication.
+- The `/api/meta/*` inspector routes can enumerate schemas, columns, and rows of the whole database, which is shared with the ERP. They are off by default and, when enabled, require the runtime secret header. Keep `ENABLE_DEV_INSPECTOR=false` in production: the API is reachable from the internet.
+- `/health` and `/health/db` only include database coordinates for callers that send the runtime secret.
 - `getTablePreview` clamps `limit` between 1 and 100 and quotes identifiers, but the dev inspector still executes `SELECT TOP N *` against arbitrary tables.
 - SQL queries use parameterized inputs (`request.input`) for dynamic values, but the catalog repository joins a fixed `CATALOG_COLUMNS` list directly into the query text. Do not add user-supplied columns there.
 - CORS defaults to `*`. Restrict `CORS_ORIGIN` in production.
@@ -232,7 +237,9 @@ npm run dev
 
 ## Things to keep in mind
 
-- The catalog is cached in memory for `CATALOG_CACHE_TTL_MS`. `catalogService.clearCache()` exists but is currently only useful from tests.
+- The catalog and the stock snapshot are cached in memory through `src/lib/refreshingCache.js`: concurrent requests share one reload, the previous copy is served while a reload runs, and the last good copy is served for a bounded time if a reload fails. `catalogService.clearCache()` exists but is currently only useful from tests.
+- Product summaries are memoized per (catalog, stock snapshot) pair. Treat the objects returned by `listProducts` as read-only.
+- `res.json()` bodies over 1 KB are gzipped for clients that send `Accept-Encoding: gzip` (`src/lib/jsonCompression.js`).
 - The codebase is intentionally minimal: prefer adding small pure functions in `lib/` over introducing new dependencies.
 - When changing ID/slug/sku logic, update both `src/lib/catalogIdentity.js` and the corresponding unit tests.
 - When adding new environment variables, add them to `.env.example`, `src/config.js`, and this file.

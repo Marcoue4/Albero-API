@@ -12,7 +12,7 @@ function getPoolConfig() {
     database: config.db.database,
     requestTimeout: config.db.requestTimeoutMs,
     pool: {
-      max: 10,
+      max: config.db.poolMax,
       min: 0,
       idleTimeoutMillis: 30000,
     },
@@ -27,6 +27,13 @@ function getPoolConfig() {
 async function getPool() {
   if (!poolPromise) {
     const pool = new sql.ConnectionPool(getPoolConfig());
+
+    // Without a listener an asynchronous pool error is an unhandled "error"
+    // event, which would take the whole process down.
+    pool.on("error", (error) => {
+      console.error(`SQL Server pool error: ${error.message}`);
+    });
+
     poolPromise = pool.connect();
 
     try {

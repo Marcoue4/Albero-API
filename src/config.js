@@ -24,16 +24,25 @@ const storefrontAllowedStoreNames = parseAllowedStoreNames(
   process.env.STOREFRONT_ALLOWED_STORE_NAMES
 );
 
+const catalogCacheTtlMs = parseNumber(process.env.CATALOG_CACHE_TTL_MS, 60000);
+
 const config = {
   port: parseNumber(process.env.PORT, 5000),
   host: process.env.HOST || "0.0.0.0",
+  keepAliveTimeoutMs: parseNumber(process.env.KEEP_ALIVE_TIMEOUT_MS, 65000),
   corsOrigin: process.env.CORS_ORIGIN || "*",
-  enableDevInspector: parseBoolean(process.env.ENABLE_DEV_INSPECTOR, true),
-  catalogCacheTtlMs: parseNumber(process.env.CATALOG_CACHE_TTL_MS, 60000),
+  enableDevInspector: parseBoolean(process.env.ENABLE_DEV_INSPECTOR, false),
+  catalogCacheTtlMs,
+  catalogCacheStaleMs: parseNumber(
+    process.env.CATALOG_CACHE_STALE_MS,
+    catalogCacheTtlMs
+  ),
+  cacheStaleIfErrorMs: parseNumber(process.env.CACHE_STALE_IF_ERROR_MS, 900000),
   defaultPageSize: parseNumber(process.env.DEFAULT_PAGE_SIZE, 24),
   maxPageSize: parseNumber(process.env.MAX_PAGE_SIZE, 100),
   maxStockLookupSkus: parseNumber(process.env.MAX_STOCK_LOOKUP_SKUS, 100),
   stockCacheTtlMs: parseNumber(process.env.STOCK_CACHE_TTL_MS, 300000),
+  stockCacheStaleMs: parseNumber(process.env.STOCK_CACHE_STALE_MS, 60000),
   requireSqlStockCache: parseBoolean(process.env.REQUIRE_SQL_STOCK_CACHE, false),
   storefrontAllowedStoreNames,
   storefrontAllowedStoreScope:
@@ -88,6 +97,7 @@ const config = {
       true
     ),
     requestTimeoutMs: parseNumber(process.env.DB_REQUEST_TIMEOUT_MS, 120000),
+    poolMax: Math.max(1, parseNumber(process.env.DB_POOL_MAX, 10)),
   },
 };
 

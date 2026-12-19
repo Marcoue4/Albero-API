@@ -1,8 +1,10 @@
+const { createHash, timingSafeEqual } = require("node:crypto");
 const cors = require("cors");
 const express = require("express");
 const config = require("./config");
 const { closePool, getTableColumns, getTablePreview, listTables, pingDatabase, runQuery } = require("./db");
 const { HttpError } = require("./errors/httpError");
+const { jsonCompression } = require("./lib/jsonCompression");
 const { createCatalogService } = require("./services/catalogService");
 const defaultRuntimeDiscountRepository = require("./repositories/runtimeDiscountRepository");
 const defaultRuntimeDocumentRepository = require("./repositories/runtimeDocumentRepository");
@@ -40,7 +42,27 @@ function isAuthorizedRuntimeDataRequest(req) {
     req.headers["x-api-runtime-secret"] ||
     req.headers["x-admin-secret"];
 
-  return String(provided || "") === config.runtimeDataSecret;
+  return secretsMatch(provided, config.runtimeDataSecret);
+}
+
+// Constant-time comparison (hashing first so the lengths always match), so
+// response timing does not reveal how much of a guessed secret was right.
+function secretsMatch(provided, expected) {
+  const left = createHash("sha256").update(String(provided || "")).digest();
+  const right = createHash("sha256").update(String(expected || "")).digest();
+
+  return timingSafeEqual(left, right);
+}
+
+// The inspector can list and preview any table of the database, so it needs
+// both the explicit opt-in and the runtime secret.
+function requireDevInspector(req, res) {
+  if (!config.enableDevInspector) {
+    res.status(403).json({ error: "Development inspector is disabled." });
+    return false;
+  }
+
+  return requireRuntimeDataAuth(req, res);
 }
 
 function requireRuntimeDataAuth(req, res) {
@@ -139,11 +161,13 @@ function createApp(options = {}) {
     options.runtimeDocumentRepository || defaultRuntimeDocumentRepository;
   const orderRepository = options.orderRepository || defaultOrderRepository;
 
+  app.disable("x-powered-by");
   app.use(
     cors({
       origin: config.corsOrigin === "*" ? true : config.corsOrigin,
     })
   );
+  app.use(jsonCompression());
   app.use(express.json());
 
   app.get("/", (_req, res) => {
@@ -177,25 +201,33 @@ function createApp(options = {}) {
     });
   });
 
-  app.get("/health", (_req, res) => {
-    res.json({
+  app.get("/health", (req, res) => {
+    const payload = {
       status: "ok",
       uptimeSeconds: Number(process.uptime().toFixed(2)),
-      database: {
+      devInspectorEnabled: config.enableDevInspector,
+    };
+
+    // Database coordinates are only for callers holding the runtime secret.
+    if (isAuthorizedRuntimeDataRequest(req)) {
+      payload.database = {
         server: config.db.server,
         port: config.db.port,
         name: config.db.database,
-      },
-      devInspectorEnabled: config.enableDevInspector,
-    });
+      };
+    }
+
+    res.json(payload);
   });
 
-  app.get("/health/db", async (_req, res, next) => {
+  app.get("/health/db", async (req, res, next) => {
     try {
       const dbStatus = await pingDatabase();
       res.json({
         status: "ok",
-        database: dbStatus,
+        database: isAuthorizedRuntimeDataRequest(req)
+          ? dbStatus
+          : { server_time: dbStatus.server_time },
       });
     } catch (error) {
       next(error);
@@ -500,11 +532,8 @@ function createApp(options = {}) {
     }
   });
 
-  app.get("/api/meta/tables", async (_req, res, next) => {
-    if (!config.enableDevInspector) {
-      res.status(403).json({ error: "Development inspector is disabled." });
-      return;
-    }
+  app.get("/api/meta/tables", async (req, res, next) => {
+    if (!requireDevInspector(req, res)) return;
 
     try {
       const tables = await listTables();
@@ -518,10 +547,7 @@ function createApp(options = {}) {
   });
 
   app.get("/api/meta/tables/:schema/:table/columns", async (req, res, next) => {
-    if (!config.enableDevInspector) {
-      res.status(403).json({ error: "Development inspector is disabled." });
-      return;
-    }
+    if (!requireDevInspector(req, res)) return;
 
     try {
       const columns = await getTableColumns(req.params.schema, req.params.table);
@@ -542,10 +568,7 @@ function createApp(options = {}) {
   });
 
   app.get("/api/meta/tables/:schema/:table/rows", async (req, res, next) => {
-    if (!config.enableDevInspector) {
-      res.status(403).json({ error: "Development inspector is disabled." });
-      return;
-    }
+    if (!requireDevInspector(req, res)) return;
 
     try {
       const rows = await getTablePreview(

@@ -78,3 +78,80 @@ test("listProducts still returns allowed-store products with positive stock", as
   assert.equal(result.items[0].availability, "available");
   assert.equal(result.items[0].totalStock, 2);
 });
+
+test("concurrent requests share one catalog load", async () => {
+  const stockMap = new Map([[200, { totalQty: 2, sizeQty: { M: 2 } }]]);
+  let catalogLoads = 0;
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const service = createCatalogService({
+    getActiveCatalogRows: async () => {
+      catalogLoads += 1;
+      await gate;
+      return [makeRow()];
+    },
+    getActiveVariantTotals: async () => stockMap,
+    getVariantStockByIds: async () => stockMap,
+  });
+
+  const requests = [
+    service.listProducts({}),
+    service.getProductDetail("mdl_100"),
+    service.lookupStock(["ABC123BLUE"]),
+    service.getCatalogFacets(),
+  ];
+  await new Promise((resolve) => setImmediate(resolve));
+  release();
+  const [list, detail, stock, facets] = await Promise.all(requests);
+
+  assert.equal(catalogLoads, 1);
+  assert.equal(list.items.length, 1);
+  assert.equal(detail.id, "mdl_100");
+  assert.equal(stock.ABC123BLUE.totalQty, 2);
+  assert.equal(facets.availability.available, 1);
+});
+
+test("product summaries are rebuilt only when the stock snapshot changes", async () => {
+  let stockMap = new Map([[200, { totalQty: 2, sizeQty: { M: 2 } }]]);
+  const service = createCatalogService({
+    getActiveCatalogRows: async () => [makeRow()],
+    getActiveVariantTotals: async () => stockMap,
+    getVariantStockByIds: async () => stockMap,
+  });
+
+  const first = await service.listProducts({});
+  const second = await service.listProducts({});
+  assert.equal(first.items[0], second.items[0]);
+  assert.equal(second.items[0].totalStock, 2);
+
+  stockMap = new Map([[200, { totalQty: 5, sizeQty: { M: 5 } }]]);
+  const third = await service.listProducts({});
+  assert.equal(third.items[0].totalStock, 5);
+
+  stockMap = new Map();
+  const fourth = await service.listProducts({});
+  assert.equal(fourth.items.length, 0);
+});
+
+test("clearCache forces the next request to reload the catalog", async () => {
+  const stockMap = new Map([[200, { totalQty: 2, sizeQty: { M: 2 } }]]);
+  let catalogLoads = 0;
+  const service = createCatalogService({
+    getActiveCatalogRows: async () => {
+      catalogLoads += 1;
+      return [makeRow()];
+    },
+    getActiveVariantTotals: async () => stockMap,
+    getVariantStockByIds: async () => stockMap,
+  });
+
+  await service.listProducts({});
+  await service.listProducts({});
+  assert.equal(catalogLoads, 1);
+
+  service.clearCache();
+  await service.listProducts({});
+  assert.equal(catalogLoads, 2);
+});

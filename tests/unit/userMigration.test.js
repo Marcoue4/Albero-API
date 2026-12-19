@@ -249,7 +249,8 @@ test("repairs keep the account and are counted", async () => {
       emailVerified: 1,
       verificationToken: "",
       discountCode: 12345,
-      createdAt: "not a date",
+      // A date SQL Server cannot store must not stop the whole migration.
+      createdAt: "+020260-07-20T10:00:00.000Z",
       updatedAt: undefined,
       revision: 99,
     }),

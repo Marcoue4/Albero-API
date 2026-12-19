@@ -17,10 +17,11 @@ const {
   isValidId,
   normalizeEmail,
   normalizeNewUser,
+  toStorableDate,
 } = require("./userRecord");
 
 function isValidDate(value) {
-  return typeof value === "string" && !Number.isNaN(new Date(value).getTime());
+  return typeof value === "string" && toStorableDate(value) !== null;
 }
 
 function count(map, key) {

@@ -129,6 +129,7 @@ test("invalid accounts are rejected by field name, never echoing the value", asy
     [{ firstName: "x".repeat(201) }, "firstName"],
     [{ emailVerified: "yes" }, "emailVerified"],
     [{ createdAt: "not a date" }, "createdAt"],
+    [{ createdAt: "+020260-07-20T10:00:00.000Z" }, "createdAt"],
     [{ revision: 7, migratedAt: "2026-01-01T00:00:00.000Z" }, "migratedAt"],
     [JSON.parse('{"__proto__": {"admin": true}}'), "__proto__"],
   ];

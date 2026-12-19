@@ -77,9 +77,17 @@ function isValidId(value) {
   );
 }
 
-function parseDate(value, field) {
+/** A real date that SQL Server's datetime2 can hold (years 1 to 9999). */
+function toStorableDate(value) {
   const date = value instanceof Date ? value : new Date(typeof value === "string" ? value : NaN);
-  if (Number.isNaN(date.getTime())) throw invalid(field);
+  if (Number.isNaN(date.getTime())) return null;
+  const year = date.getUTCFullYear();
+  return year >= 1 && year <= 9999 ? date : null;
+}
+
+function parseDate(value, field) {
+  const date = toStorableDate(value);
+  if (!date) throw invalid(field);
   return date;
 }
 
@@ -277,5 +285,6 @@ module.exports = {
   parseExpectedRevision,
   parseProfile,
   recordToUser,
+  toStorableDate,
   userError,
 };

@@ -38,11 +38,16 @@ albero-api/
 │   │   ├── imageResolver.js    # Builds image objects from RIFERIMENTO_* columns
 │   │   ├── imageSyncManifest.js# Reads/writes the Vercel Blob image manifest
 │   │   ├── imageSyncPaths.js   # Windows-path normalization and Blob pathname builder
-│   │   └── taxonomy.js         # Category/subtype/gender inference from SQL text fields
+│   │   ├── taxonomy.js         # Category/subtype/gender inference from SQL text fields
+│   │   ├── userMigrationPlan.js# Pure planner for the users Blob-to-SQL migration
+│   │   └── userRecord.js       # Pure validation/mapping of customer accounts
 │   ├── repositories/
 │   │   ├── catalogRepository.js# Queries against dbo.Articoli_Su_Sito_Plus
 │   │   ├── orderRepository.js  # SQL-backed order headers/items and idempotency
-│   │   └── stockRepository.js  # Queries against dbo.Barcode and dbo.Taglie_righe
+│   │   ├── stockRepository.js  # Queries against dbo.Barcode and dbo.Taglie_righe
+│   │   └── userRepository.js   # Customer accounts in dbo.Albero_Users (compare-and-swap updates)
+│   ├── routes/
+│   │   └── userRoutes.js       # /api/runtime/users routes, registered by app.js
 │   └── services/
 │       └── catalogService.js   # In-memory cached catalog, filtering, sorting, pagination
 ├── scripts/
@@ -145,6 +150,7 @@ Public/storefront routes:
 - `GET /api/catalog/facets`
 - `POST /api/stock/lookup`
 - authenticated runtime order CRUD under `/api/runtime/orders`
+- authenticated customer accounts under `/api/runtime/users` (see "Customer accounts" below)
 
 Development-only routes (gated by `ENABLE_DEV_INSPECTOR`):
 
@@ -153,6 +159,18 @@ Development-only routes (gated by `ENABLE_DEV_INSPECTOR`):
 - `GET /api/meta/tables/:schema/:table/rows?limit=20`
 
 See `README.md` for query parameters and request/response shapes.
+
+## Customer accounts
+
+Storefront accounts live in `dbo.Albero_Users`, one row per account. `README.md` documents the routes; these are the rules to keep when changing them.
+
+- **Personal data.** Responses carry password hashes and verification tokens. Keep `Cache-Control: no-store` on every `/api/runtime/users` response, and never log a request or response body, an e-mail address, a hash or a token. SQL driver messages can quote values (a duplicate-key error quotes the e-mail), so `src/routes/userRoutes.js` logs only an error's `name`/`code`/`number` and repository errors carry a `code`, never a value.
+- **No values in URLs.** Lookups by e-mail, welcome code and token are `POST` with a JSON body. Not found is `200 { user: null }`, so a `404` can only mean a missing route.
+- **Column or JSON.** Fields that are looked up, constrained or security relevant are columns (`COLUMN_FIELDS` in `src/lib/userRecord.js`). Any other field the site sends is stored untouched in `profile_json`. Add a column only when a field must be queried or constrained in SQL; otherwise the site can add fields with no change here.
+- **Concurrency.** Never read-modify-write without the `revision` check. Updates are a single `UPDATE ... WHERE id = @id AND revision = @revision`; callers pass `expectedRevision` when their change depends on what they read.
+- **Uniqueness.** The unique index on `email` is the uniqueness check. Do not add a "does it exist" query before the insert: it would only add a race.
+- **Migration.** `scripts/migrate-users-from-blob.js` is a dry run unless `--write` is given, prints counts only, and never writes to the Blob or deletes from SQL. Its decisions live in the pure `src/lib/userMigrationPlan.js`.
+- **Tests.** `tests/helpers/fakeUsersDb.js` stands in for `runQuery`; it recognises each statement by its `/* users:... */` tag, so keep the tag when editing a statement and extend the fake when adding one. `tests/helpers/offlineDbEnv.js` points the DB settings at a non-existent host so these tests can never reach a real server.
 
 ## Testing
 

@@ -8,6 +8,9 @@ const ALLOWED_KEYS = new Set([
   "home-world-images",
   "inventory-overrides",
   "curated-outfits",
+  // Per SKU, the ids of the accounts already e-mailed that an item is back in
+  // stock (albero-site, backInStockNotifier). Personal data: keep it out of Blob.
+  "back-in-stock-notifications",
 ]);
 
 function assertAllowedKey(key) {

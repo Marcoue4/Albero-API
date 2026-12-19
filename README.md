@@ -22,6 +22,7 @@ The API listens on `http://0.0.0.0:5000` by default so you can test it over Tail
 - `POST /api/stock/lookup`
 - `GET|POST /api/runtime/orders`
 - `GET|PATCH|DELETE /api/runtime/orders/:id`
+- `GET|POST /api/runtime/users`, `POST /api/runtime/users/lookup`, `POST /api/runtime/users/verify-email`, `PATCH|DELETE /api/runtime/users/:id`, `GET /api/runtime/users/health`
 - `GET /api/meta/tables`
 - `GET /api/meta/tables/:schema/:table/columns`
 - `GET /api/meta/tables/:schema/:table/rows?limit=20`
@@ -162,6 +163,54 @@ Orders are stored relationally in `dbo.Albero_Orders` and `dbo.Albero_Order_Item
 3. Set the same `ALBERO_API_RUNTIME_SECRET` on the API and storefront before switching production reads and writes.
 
 The migration skips existing order ids. Use `npm run migrate-orders -- --force` only when intentionally replacing matching rows. `ORDERS_JSON_PATH` can point to a local legacy `orders.json` file if Blob is unavailable.
+
+## Customer accounts (users)
+
+Storefront accounts are stored one row per account in `dbo.Albero_Users` (`sql/albero-users.sql`). The site is the only caller; every route requires `ALBERO_API_RUNTIME_SECRET`.
+
+Responses contain password hashes and e-mail verification tokens, because the site needs them to check a login. They are always sent with `Cache-Control: no-store`, and these routes never log a request or response body, an e-mail address, a hash or a token.
+
+### Routes
+
+| Route | Body | Result |
+| --- | --- | --- |
+| `GET /api/runtime/users` | – | `{ users }`, newest first |
+| `POST /api/runtime/users` | `{ user }` (the full account as the site builds it) | `201 { user }`; `409 EMAIL_EXISTS` / `USER_ID_EXISTS`; `400 USER_INVALID` with `field` |
+| `POST /api/runtime/users/lookup` | exactly one of `{ id }`, `{ email }`, `{ discountCode }` | `200 { user }` or `200 { user: null }` |
+| `POST /api/runtime/users/verify-email` | `{ token }` | `200 { user }` (now verified) or `200 { user: null }` |
+| `PATCH /api/runtime/users/:id` | `{ changes, expectedRevision? }` | `200 { user }`; `404 USER_NOT_FOUND`; `409 USER_REVISION_CONFLICT` with `currentRevision` |
+| `DELETE /api/runtime/users/:id` | – | `200 { deleted: true }`; `404 USER_NOT_FOUND` |
+| `GET /api/runtime/users/health` | – | `{ installed, userCount, latestUpdatedAt }` (counts only) |
+
+- Lookups are `POST` with a JSON body so e-mail addresses, welcome codes and tokens never appear in a URL.
+- A lookup that finds nothing answers `200 { user: null }`. A `404` without `code: "USER_NOT_FOUND"` therefore means the route itself is missing (an older API build); the site treats that as a failure, never as "no such account".
+- Errors carry a `code` and, for validation, the name of the offending `field` - never the value.
+
+### What is a column and what is JSON
+
+An account travels as one flat JSON object. Fields that are looked up, constrained or security relevant have their own column: `id`, `email`, `passwordHash`, `firstName`, `lastName`, `emailVerified`, `verificationToken`, `discountCode`, `discountUsed`, `newsletterSubscribed`, `createdAt`, `updatedAt`. Every other field the site sends (`wishlist`, `consents`, `consentLog`, and anything it adds later) is stored as-is in `profile_json`, so a new site field needs no schema change. `revision` is added by the API and owned by the database.
+
+The database enforces a unique, case-insensitive e-mail (`UX_Albero_Users_email`); the API additionally trims and lower-cases it. `id`, `email` and `createdAt` cannot be changed through `PATCH`.
+
+### Concurrent updates
+
+Every row has an integer `revision`, and every update is a single compare-and-swap statement (`UPDATE ... WHERE id = @id AND revision = @revision`):
+
+- with `expectedRevision`, a caller that read an older copy gets `409 USER_REVISION_CONFLICT` and must re-read and re-apply its change (the site does this for wishlist and consent changes);
+- without it, the API re-applies the named fields on the latest row, so two requests that set different fields are both kept.
+
+E-mail verification is one `UPDATE` that sets the flag and clears the token together, so a token works exactly once.
+
+### Install and migrate
+
+1. `npm run install-users -- --print` shows the SQL without connecting. `npm run install-users` creates the table and indexes if they are missing; it never alters or drops anything. Set `RUNTIME_DATA_GRANT_USER=<api_db_user>` if the installer runs with a different SQL login than the API.
+2. `npm run migrate-users` is a **dry run**: it reads the legacy Blob file `users/index.json` (one GET) and the keys already in SQL, and prints counts only - never e-mails, names, hashes or tokens.
+3. `npm run migrate-users -- --write` inserts the accounts that are not in SQL yet. Ids, password hashes, verification state and tokens, welcome codes, wishlists, consents and dates are copied as they are, so nobody has to reset a password.
+4. Run it again at cutover with `npm run migrate-users -- --write --update-newer`: accounts created in the Blob since the first run are inserted, and accounts whose Blob copy changed since then (newer `updatedAt`) are refreshed. Accounts already changed in SQL after cutover are newer than the Blob and are left alone.
+
+Other flags: `--force` overwrites every matching account with the Blob copy (only when intentionally discarding SQL changes); `--show-ids` adds the ids (never e-mails) of the records reported; `--file=<path>` or `USERS_JSON_PATH` reads a local JSON file instead of the Blob; `--no-db` makes a dry run without any database connection.
+
+The migration never writes to or deletes from the Blob, never deletes from SQL, and skips - and counts - malformed records, duplicate ids, duplicate e-mails and addresses already registered in SQL under another id. `removedFromSource` counts accounts it migrated earlier that are no longer in the Blob (deleted there in the meantime); they are reported so they can be removed with `DELETE /api/runtime/users/:id`.
 
 ## Notes
 

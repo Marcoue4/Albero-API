@@ -7,6 +7,8 @@ const { createCatalogService } = require("./services/catalogService");
 const defaultRuntimeDiscountRepository = require("./repositories/runtimeDiscountRepository");
 const defaultRuntimeDocumentRepository = require("./repositories/runtimeDocumentRepository");
 const defaultOrderRepository = require("./repositories/orderRepository");
+const defaultUserRepository = require("./repositories/userRepository");
+const { registerUserRoutes } = require("./routes/userRoutes");
 const { getStockRuntimeCacheStatus } = require("./repositories/stockRepository");
 
 const NO_STORE_HEADER = "no-store";
@@ -170,6 +172,13 @@ function createApp(options = {}) {
         "GET /api/runtime/orders/:id",
         "PATCH /api/runtime/orders/:id",
         "DELETE /api/runtime/orders/:id",
+        "GET /api/runtime/users",
+        "POST /api/runtime/users",
+        "GET /api/runtime/users/health",
+        "POST /api/runtime/users/lookup",
+        "POST /api/runtime/users/verify-email",
+        "PATCH /api/runtime/users/:id",
+        "DELETE /api/runtime/users/:id",
         "GET /api/meta/tables",
         "GET /api/meta/tables/:schema/:table/columns",
         "GET /api/meta/tables/:schema/:table/rows?limit=20",
@@ -420,6 +429,11 @@ function createApp(options = {}) {
 
       next(error);
     }
+  });
+
+  registerUserRoutes(app, {
+    userRepository: options.userRepository || defaultUserRepository,
+    requireRuntimeDataAuth,
   });
 
   app.get("/api/runtime/orders", async (req, res, next) => {

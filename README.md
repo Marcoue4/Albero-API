@@ -154,6 +154,8 @@ Discount rules, coupon redemptions, current season, homepage product selections,
 3. Run `npm run migrate-runtime-data` once to import the existing Blob JSON runtime data. Use `-- --force` only when intentionally replacing existing DB values.
 4. Keep Blob for images/files; runtime admin reads and writes should go through the API routes under `/api/runtime/discounts/*` and `/api/runtime/documents/*`.
 
+`/api/runtime/documents/:key` only accepts the keys listed in `src/repositories/runtimeDocumentRepository.js`. `back-in-stock-notifications` holds, per SKU, the ids of the accounts already e-mailed by the site's back-in-stock notifier; the site copies its legacy Blob record there on the first run, so no migration command is needed for it.
+
 ## Orders
 
 Orders are stored relationally in `dbo.Albero_Orders` and `dbo.Albero_Order_Items`. The runtime routes require `ALBERO_API_RUNTIME_SECRET`, and `payment_intent_id` is unique so checkout retries are idempotent.

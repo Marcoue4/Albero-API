@@ -11,6 +11,9 @@
  *
  * Other flags:
  *   --file=<path>   read a local JSON file instead of the Blob (or USERS_JSON_PATH)
+ *
+ * The Blob file is located from BLOB_PUBLIC_READ_WRITE_TOKEN (the site's
+ * token; BLOB_READ_WRITE_TOKEN is used only when that one is not set).
  *   --no-db         dry run without any database connection (plans against an
  *                   empty table; not allowed with --write)
  *   --show-ids      also list the ids (never e-mails) of the records reported
@@ -92,7 +95,11 @@ async function readUsersFromBlob(readWriteToken) {
   });
 
   if (response.status === 404) {
-    throw new Error(`${USERS_BLOB_PATH} does not exist in the Blob store: nothing to migrate.`);
+    throw new Error(
+      `${USERS_BLOB_PATH} was not found in the Blob store of the configured token. ` +
+        "Check that BLOB_PUBLIC_READ_WRITE_TOKEN is the site's token (not the image-sync one), " +
+        "or use --file=<path>. Nothing was read or written."
+    );
   }
   if (!response.ok) {
     throw new Error(`Blob read failed for ${USERS_BLOB_PATH}: HTTP ${response.status}`);
@@ -206,7 +213,11 @@ async function main() {
       readSource: () =>
         filePath
           ? Promise.resolve(readUsersFromFile(filePath))
-          : readUsersFromBlob(config.blob.readWriteToken),
+          : // The accounts are in the site's store, which the site reaches with
+            // BLOB_PUBLIC_READ_WRITE_TOKEN; prefer it over the image-sync token.
+            readUsersFromBlob(
+              process.env.BLOB_PUBLIC_READ_WRITE_TOKEN || config.blob.readWriteToken
+            ),
     });
 
     console.log(JSON.stringify(summary, null, 2));

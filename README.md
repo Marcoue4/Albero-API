@@ -206,7 +206,7 @@ E-mail verification is one `UPDATE` that sets the flag and clears the token toge
 ### Install and migrate
 
 1. `npm run install-users -- --print` shows the SQL without connecting. `npm run install-users` creates the table and indexes if they are missing; it never alters or drops anything. Set `RUNTIME_DATA_GRANT_USER=<api_db_user>` if the installer runs with a different SQL login than the API.
-2. `npm run migrate-users` is a **dry run**: it reads the legacy Blob file `users/index.json` (one GET) and the keys already in SQL, and prints counts only - never e-mails, names, hashes or tokens.
+2. `npm run migrate-users` is a **dry run**: it reads the legacy Blob file `users/index.json` (one GET) and the keys already in SQL, and prints counts only - never e-mails, names, hashes or tokens. The file is located from `BLOB_PUBLIC_READ_WRITE_TOKEN`, which must be the site's token (`BLOB_READ_WRITE_TOKEN` is used only when that one is not set); check that `found` matches the number of accounts you expect.
 3. `npm run migrate-users -- --write` inserts the accounts that are not in SQL yet. Ids, password hashes, verification state and tokens, welcome codes, wishlists, consents and dates are copied as they are, so nobody has to reset a password.
 4. Run it again at cutover with `npm run migrate-users -- --write --update-newer`: accounts created in the Blob since the first run are inserted, and accounts whose Blob copy changed since then (newer `updatedAt`) are refreshed. Accounts already changed in SQL after cutover are newer than the Blob and are left alone.
 
